@@ -601,6 +601,14 @@ def plot_eke():
 						clabel='EKE ($m^2/s^2$)')
 	plt.show()
 
+def quick_mld_ts():
+	f = '/global/cfs/cdirs/m1199/romina/data/timeseries/maxMLD_model_dczone_ts_control.nc'
+	ds = xr.open_dataset(f)
+	annual_max = ds['maxMLD'].groupby('Time.year').max(dim='Time')
+	plt.plot(annual_max['year'], annual_max)
+	ax = plt.gca()
+	ax.invert_yaxis()
+	plt.show()
 
 
 
@@ -632,7 +640,9 @@ if __name__ == '__main__':
 	# plot_field_by_date(dt.datetime(1950,1,1),'ssh', '0101')
 	# plt.show()
 
-	plot_eke_composites()
+	# plot_eke_composites()
+
+	quick_mld_ts()
 
 	# plot_eke()
 

@@ -237,6 +237,8 @@ def regionally_averaged_ts(runname, startdate, enddate, fieldnames, mask=None, m
 		mask = np.array(mask['mask']).astype(bool)
 	imask = np.argwhere(mask).squeeze()
 
+	if not isinstance(fieldnames, list):
+		fieldnames = [fieldnames]
 
 	mesh = mesh.isel(Time=0, nCells=imask)
 	z = mpaso_depth(mesh)
@@ -244,15 +246,16 @@ def regionally_averaged_ts(runname, startdate, enddate, fieldnames, mask=None, m
 	izmax = np.argwhere(np.isnan(z)).squeeze()[0]
 	dz_mask = dz_mask[:, :izmax]
 
-	dates = []
-	while startdate < enddate:
-
-		if startdate.year < 1000:
-			d = cdt(startdate.year, startdate.month, startdate.day, calendar='noleap')
-			dates.append(d)
-		else:
-			dates.append(startdate)
-		startdate += relativedelta(months=1)
+	dates = make_monthly_date_list(startdate, enddate)
+	# dates = []
+	# while startdate < enddate:
+	#
+	# 	if startdate.year < 1000:
+	# 		d = cdt(startdate.year, startdate.month, startdate.day, calendar='noleap')
+	# 		dates.append(d)
+	# 	else:
+	# 		dates.append(startdate)
+	# 	startdate += relativedelta(months=1)
 
 
 	regional_dat = {f:[] for f in fieldnames}
@@ -261,14 +264,18 @@ def regionally_averaged_ts(runname, startdate, enddate, fieldnames, mask=None, m
 		# fname = f'E3SM-Arcticv2.1_{runname}.mpaso.hist.am.timeSeriesStatsMonthlyMax.{date.strftime("%Y-%m-%d")}.nc'
 		# modeldat = xr.open_dataset(fileroot + fname, engine='netcdf4')
 		if runname == 'control':
-			raise NotImplementedError
-			fname = (get_e3sm_run_path(runname, 'ocn')[0] +
-					 '../singleVarFiles/maxMLD/'
-					 f'dThreshMLD.E3SMv2.1B60to10rA02.mpaso.hist.am.timeSeriesStatsMonthlyMax.{date.year:04}-{date.month:02}-01.nc')
-			modeldat = xr.open_dataset(fname)
+			if fieldnames[0] in COMPONENTS['ocn']:
+				comp = 'ocn'
+			elif fieldnames[0] in COMPONENTS['ice']:
+				comp = 'ice'
+			elif fieldnames[0] in COMPONENTS['atm']:
+				comp = 'atm'
+			modeldat = get_control_singlevar_file(fieldnames[0], comp, date.year, date.month)
 		else:
 			if fieldnames[0] in COMPONENTS['ocn']:
-				modeldat = get_mpaso_file_by_date(date.year, date.month, runname)
+
+				modeldat = get_mpaso_file_by_date(date.year, date.month, runname,
+												  varname='timeSeriesStatsMonthly' + 'Max'*(fieldnames[0]=='maxMLD'))
 			elif fieldnames[0] in COMPONENTS['ice']:
 				modeldat = get_mpassi_file_by_date(date.year, date.month, runname)
 			elif fieldnames[0] in COMPONENTS['atm']:
@@ -277,7 +284,8 @@ def regionally_averaged_ts(runname, startdate, enddate, fieldnames, mask=None, m
 				raise NotImplementedError
 
 		modeldat = modeldat.isel(nCells=imask, Time=0)
-		modeldat = modeldat.sel(nVertLevels=slice(0, izmax))
+		if 'nVertLevels' in modeldat.dims:
+			modeldat = modeldat.sel(nVertLevels=slice(0, izmax))
 
 		for field in fieldnames:
 			varname = VARNAMES[field]
@@ -307,36 +315,41 @@ def regionally_averaged_ts(runname, startdate, enddate, fieldnames, mask=None, m
 
 	return regional_dat
 
-def make_regionalavg_ts_dataset(fieldname, units):
+def dontuse__make_regionalavg_ts_dataset(fieldname, units, runtype='historical'):
 	# startdate = dt.datetime(1, 1, 1)
 	# enddate = dt.datetime(387, 1, 1)
 	# runs = ['control']
 
-	startdate = dt.datetime(1950, 1, 1)
-	enddate = dt.datetime(2015, 1, 1)
-	runs = ['historical0101', 'historical0151', 'historical0201', 'historical0251', 'historical0301']
+
+	if runtype == 'control':
+		startdate = dt.datetime(1, 1, 1)
+		enddate = dt.datetime(2, 1, 1) # 387
+		runs = ['control']
+	elif runtype == 'historical':
+		startdate = dt.datetime(1950, 1, 1)
+		enddate = dt.datetime(1951, 1, 1)
+		runs = ['historical0101', 'historical0151', 'historical0201', 'historical0251', 'historical0301']
 
 	# startdate = dt.datetime(2015, 1, 1)
 	# enddate = dt.datetime(2097, 1, 1)
 	# runs = ['ssp370_0101', 'ssp370_0201']
 
-	outfile = f'/global/cfs/cdirs/m1199/romina/data/timeseries/{fieldname}_dcmean_ts_historical.nc'
+	outfile = f'/global/cfs/cdirs/m1199/romina/data/timeseries/{fieldname}_dcmean_ts_{runtype}.nc'
 	# ds = {}
 	for runname in runs:
 		print(runname)
-		dates, field = regionally_averaged_ts(runname, startdate, enddate, fieldname)
-		# dates2, field2 = regionally_averaged_ts(runname, startdate, enddate, fieldname+'u')
-		# field+=field2
+		da_new = regionally_averaged_ts(runname, startdate, enddate, fieldname)
 
-		da_new = xr.DataArray(field.reshape(-1, 1),
-						  dims=('Time', 'runname'),
-						  coords={'Time': dates, 'runname': [runname]},
-						  name=fieldname)
+		# da_new = xr.DataArray(field.reshape(-1, 1),
+		# 				  dims=('Time', 'runname'),
+		# 				  coords={'Time': dates, 'runname': [runname]},
+		# 				  name=fieldname)
 
-		ds_new = xr.Dataset({fieldname: da_new})
+		# ds_new = xr.Dataset({fieldname: da_new})
+		ds_new = xr.Dataset(da_new)
 
 		# --- Save / Append logic ---
-		if os.path.exists(outfile):
+		if os.path.exists(outfile) and runname != 'control':
 			print("Appending to existing file...")
 
 			with xr.open_dataset(outfile) as ds_existing:
@@ -358,19 +371,27 @@ def make_regionalavg_ts_dataset(fieldname, units):
 			ds_new.to_netcdf(outfile)
 
 
-def regional_avg_dataset(fieldnames, region):
+def regional_avg_dataset(fieldnames, region, runtype='historical'):
 
-
-	startdate = dt.datetime(1950, 1, 1)
-	enddate = dt.datetime(2015, 1, 1)
-	runs = ['historical0101', 'historical0151', 'historical0201', 'historical0251', 'historical0301']
+	if runtype == 'control':
+		startdate = dt.datetime(1, 1, 1)
+		enddate = dt.datetime(387, 1, 1) # 387
+		runs = ['control']
+	elif runtype == 'historical':
+		startdate = dt.datetime(1950, 1, 1)
+		enddate = dt.datetime(2015, 1, 1)
+		runs = ['historical0101', 'historical0151', 'historical0201', 'historical0251', 'historical0301']
+	# startdate = dt.datetime(1950, 1, 1)
+	# enddate = dt.datetime(2015, 1, 1)
+	# runs = ['historical0101', 'historical0151', 'historical0201', 'historical0251', 'historical0301']
 	mesh = xr.open_dataset(MESHFILE_OCN)
-	for run in runs[1:]:
+	for run in runs:
 		print(run)
 		all_fields = regionally_averaged_ts(run, startdate, enddate, fieldnames, mask=region, mesh=mesh)
 
 		for field in fieldnames:
-			outfile = f'/global/cfs/cdirs/m1199/romina/data/timeseries/{field}_{region.split("/")[-1].split(".")[0]}_ts_historical.nc'
+			outfile = (f'/global/cfs/cdirs/m1199/romina/data/timeseries/'
+					   f'{field}_{region.split("/")[-1].split(".")[0]}_ts_{runtype}.nc')
 			ds_new = xr.Dataset({field: all_fields[field]}).assign_coords({'runname':[run]})
 
 
@@ -391,7 +412,7 @@ def regional_avg_dataset(fieldnames, region):
 				ds_combined.to_netcdf(outfile, mode='w')
 
 			else:
-				print("Creating new file...")
+				print("Creating new file...", outfile)
 				# ds_new.attrs['units'] = units
 				# ds_new.attrs[
 				# 	'description'] = f'Labrador Sea {fieldname} mean over deep convection zone recorded over monthly time period.'
@@ -427,7 +448,7 @@ def make_CDT_prof_dataset(runnum):
 	print()
 
 if __name__ == '__main__':
-	print(2)
+	print(10)
 	# %% date ranges and params
 
 	# startdate = dt.datetime(1, 1, 1)
@@ -451,14 +472,15 @@ if __name__ == '__main__':
 
 	# extract_ts_from_composite_file()
 	# print('1')
-	# make_regionalavg_ts_dataset('sal', 'PSU')
+	# make_regionalavg_ts_dataset('maxMLD', 'm', runtype='historical')
+	regional_avg_dataset(['maxMLD'], 'regional_masks/model_dczone.geojson', runtype='control')
 	# starts from 0251
 	# regional_avg_dataset(['sal', 'ocntemp', 'pdens', 'brn'], 'regional_masks/flux_gates/osnap_west_GS.json')
 	# regional_avg_dataset(['vmeridional', 'vzonal', 'bvfml'], 'regional_masks/model_dczone.geojson')
 	# for run in ['0101', '0151', '0251', '0301']:
 	# 	make_CDT_prof_dataset(run)
 	# compute_climo()
-	make_EKE_dataset_properly()
+	# make_EKE_dataset_properly()
 
 
 

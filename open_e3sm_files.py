@@ -1,3 +1,5 @@
+from statsmodels.stats.tests.test_contingency_tables import fname
+
 from bootstrap import *
 
 def get_arctic_ocn_region_mask(regions):
@@ -126,9 +128,15 @@ def get_e3sm_run_path(runname, component):
 	path += f'/archive/{component}/hist/'
 	return path, runname
 
-def get_control_singlevar_file(varname, component):
-	# todo: make this work
-	path = get_e3sm_run_path(runname='control', component=component)[0] + '../{varname}'
+def get_control_singlevar_file(varname, component, year, month):
+	path = get_e3sm_run_path(runname='control', component=component)[0] + f'../singleVarFiles/{varname}/'
+	# todo: edit this for atmo and ice
+	meshtype = 'mpaso'
+	if varname == 'maxMLD':
+		fname = f'dThreshMLD.E3SMv2.1B60to10rA02.mpaso.hist.am.timeSeriesStatsMonthlyMax.{year:04}-{month:02}-01.nc'
+	else:
+		fname = f'{varname}.E3SMv2.1B60to10rA02.{meshtype}.hist.am.timeSeriesStatsMonthly.{year:04}-{month:02}-01.nc'
+	return xr.open_dataset(path+fname)
 
 def get_mpaso_file_by_date(year, month, runname, varname='timeSeriesStatsMonthly'):
 	'''
@@ -327,6 +335,9 @@ def load_composites(years, months, param, subset={}):
 
 if __name__ == '__main__':
 	pass
+	p = get_e3sm_run_path('control', 'ocn')
+	print(p)
+	# %%
 	# get_arctic_ocn_region_mask('Labrador Sea')
 	# for i in range(12):
 	# 	print(i + 1)
@@ -344,10 +355,10 @@ if __name__ == '__main__':
 	#
 	# roi = subset_region(['Labrador Sea', 'Irminger Sea'], max_mld)
 	# print()
-	mesh = xr.open_dataset(MESHFILE_OCN)
-	lons, lats, _ = mpaso_mesh_latlon(mesh)
-	mask = geopolygon_mask('regional_masks/LabSea_whole.geojson', lons, lats)
-	mask = np.argwhere(mask).squeeze()
-
-	comp = load_composites([1950, 2009, 2013, 1951, 2007], [i + 1 for i in range(12)], 'eke',
-					{'nCells':mask, 'runname':[3]})
+	# mesh = xr.open_dataset(MESHFILE_OCN)
+	# lons, lats, _ = mpaso_mesh_latlon(mesh)
+	# mask = geopolygon_mask('regional_masks/LabSea_whole.geojson', lons, lats)
+	# mask = np.argwhere(mask).squeeze()
+	#
+	# comp = load_composites([1950, 2009, 2013, 1951, 2007], [i + 1 for i in range(12)], 'eke',
+	# 				{'nCells':mask, 'runname':[3]})

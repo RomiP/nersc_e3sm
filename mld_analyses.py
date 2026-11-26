@@ -253,6 +253,7 @@ def plot_mld_ts(runnum):
 	files = [
 		'maxMLD_ts_historical.nc',
 		'maxMLD_ts_forecast.nc'
+		'maxMLD_model_dczone_ts_control.nc'
 	]
 	yr_range = [1950, 2100]
 	ensemble_mean = runnum == 'avg'
@@ -597,28 +598,65 @@ def seaice_mask(runnum, date, threshold=0):
 	return np.squeeze(mask)
 
 def ocean_hovmoller(runnum):
-	root = '/global/cfs/projectdirs/m1199/romina/data/'
-	fname = root + f'profiles/LabSea_ctd_dczone_{runnum}.nc'
-	tsname = root + 'timeseries/maxMLD_ts_historical.nc'
+	if runnum.startswith('historical'):
+		root = '/global/cfs/projectdirs/m1199/romina/data/'
+		fname = root + f'profiles/LabSea_ctd_dczone_{runnum}.nc'
+		tsname = root + 'timeseries/maxMLD_ts_historical.nc'
 
-	mld_ts = xr.open_dataset(tsname).sel(runname=runnum)
+		mld_ts = xr.open_dataset(tsname).sel(runname=runnum)
 
-	prof_ds = xr.open_dataset(fname)
-	prof_ds = prof_ds.isel(nVertLevels=(prof_ds['z'] < 3500))
-	time = np.array(
-		[np.datetime64(x.isoformat()) for x in prof_ds.Time.values]
-	)
-	field = 'dens'
-	varname = VARNAMES[field]
-	sname = VARNAMES['sal']
-	tname = VARNAMES['ocntemp']
-	dens = sw.dens0(prof_ds[sname].values, prof_ds[tname].values)
-	plt.pcolormesh(time, prof_ds['z'].values, dens.T, cmap='turbo')
+		prof_ds = xr.open_dataset(fname)
+		prof_ds = prof_ds.isel(nVertLevels=(prof_ds['z'] < 3500))
+		time = np.array(
+			[np.datetime64(x.isoformat()) for x in prof_ds.Time.values]
+		)
+		field = 'dens'
+		varname = VARNAMES[field]
+		sname = VARNAMES['sal']
+		tname = VARNAMES['ocntemp']
+		climo, = sw.dens0(prof_ds[sname].values, prof_ds[tname].values)
+		z = prof_ds['z'].values
+
+	elif runnum == 'control':
+		mesh = xr.load_dataset(MESHFILE_OCN)
+		lat, lon, _ = mpaso_mesh_latlon(mesh)
+		z = mpaso_depth(mesh)
+		maxdepth = 3500
+		iz = int(np.argmin(np.abs(z - maxdepth)))
+		z = z[:iz]
+		gatename = 'model_dczone'
+		mask = geopolygon_mask(f'regional_masks/{gatename}.geojson', lon, lat)
+		mask = np.argwhere(mask).squeeze()
+		climo = None
+		mld = []
+
+		time = make_monthly_date_list(dt.datetime(1,1,1),
+									  dt.datetime(30, 1, 1))
+		for date in tqdm(time):
+			ds = (
+				get_control_singlevar_file('potentialDensity', 'ocn', date.year, date.month)['timeMonthly_avg_potentialDensity']
+				.isel(nCells=mask, nVertLevels=slice(0, iz)).mean(dim='nCells', skipna=True))
+			if climo is None:
+				climo = ds
+			else:
+				climo = xr.concat([climo, ds], dim='Time')
+
+			ds.close()
+			ds = (
+				get_control_singlevar_file('maxMLD', 'ocn', date.year, date.month)[VARNAMES['maxMLD']]
+				.isel(nCells=mask).mean(dim='nCells', skipna=True))
+			mld.append(ds.values.squeeze())
+			ds.close()
+
+
+	plt.pcolormesh(time, z, climo.T, cmap='turbo')
+	plt.clim([1027.5, 1027.9])
 	cbar = plt.colorbar()
 	cbar.set_label('Density ($kg/m^3$)')
 	# plt.clim([1027, 1037])
 
-	plt.plot(mld_ts['time'], mld_ts['maxMLD'], color='k', linewidth=0.7)
+	# plt.plot(mld_ts['time'], mld_ts['maxMLD'], color='k', linewidth=0.7)
+	plt.plot(time, mld, color='k', linewidth=0.7)
 
 	plt.xlim(time[0], time[-1])
 	# plt.ylim([0, 100])
@@ -631,7 +669,7 @@ def ocean_hovmoller(runnum):
 
 	plt.show()
 
-def plot_climo_profile(runnum, month):
+def get_historical_profile_climo(runnum, month):
 	root = '/global/cfs/projectdirs/m1199/romina/data/'
 	fname = root + f'profiles/LabSea_ctd_dczone_{runnum}.nc'
 	# tsname = root + 'timeseries/maxMLD_ts_historical.nc'
@@ -660,20 +698,58 @@ def plot_climo_profile(runnum, month):
 			climo.append(dens)
 
 	climo = np.array(climo)
-	mu = np.nanmean(climo, axis=0)
-	sigma = np.nanstd(climo, axis=0)
+	return climo, prof_ds
 
-	plt.plot(mu, prof_ds['z'].values, color='tab:red')
-	plt.fill_betweenx(prof_ds['z'].values, mu - sigma, mu + sigma,
+def plot_climo_profile(runnum, month):
+
+	if runnum.startswith('historical'):
+		climo, prof_ds = get_historical_profile_climo(runnum, month)
+		z = prof_ds['z'].values
+		mu = np.nanmean(climo, axis=0)
+		sigma = np.nanstd(climo, axis=0)
+	elif runnum == 'control':
+		mesh = xr.load_dataset(MESHFILE_OCN)
+		lat, lon, _ = mpaso_mesh_latlon(mesh)
+		z = mpaso_depth(mesh)
+		maxdepth = 3000
+		iz = int(np.argmin(np.abs(z - maxdepth)))
+		z = z[:iz]
+		gatename = 'model_dczone'
+		mask = geopolygon_mask(f'regional_masks/{gatename}.geojson', lon, lat)
+		mask = np.argwhere(mask).squeeze()
+		climo = None
+		for i in tqdm(range(5, 10)):
+			ds = (get_control_singlevar_file('potentialDensity', 'ocn', i+1, month)['timeMonthly_avg_potentialDensity']
+				  .isel(nCells=mask, nVertLevels=slice(0, iz)).mean(dim='nCells', skipna=True))
+			if climo is None:
+				climo = ds
+			else:
+				climo = xr.concat([climo, ds], dim='Time')
+
+			plt.plot(ds.values.squeeze(), z, color='tab:grey', linewidth=0.7)
+			ds.close()
+
+		mu = climo.mean(dim='Time', skipna=True).values
+		sigma = climo.std(dim='Time', skipna=True).values
+
+
+
+
+
+
+	plt.plot(mu, z, color='tab:red')
+	plt.fill_betweenx(z, mu - sigma, mu + sigma,
 					  color='tab:red', alpha=0.2, zorder=100)
 
 	ax = plt.gca()
-	plt.ylim([0, 1000])
+	plt.ylim([0, maxdepth])
 	plt.xlim([1026, 1028])
 	plt.title(f'{MONTHS[month-1]} Density Profile ({runnum})')
 	ax.invert_yaxis()
 	# print(f'figs/LabSea_density_m{month:02}_{runnum}.png')
-	plt.savefig(f'figs/LabSea_density_upper1km_m{month:02}_{runnum}.png')
+	plt.savefig(f'figs/LabSea_density_m{month:02}_{runnum}.png')
+	plt.xlabel('Potential Density ($kg/m^3$)')
+	plt.ylabel('Depth ($m$)')
 	plt.show()
 
 def make_N2_ts_dataset():
@@ -754,12 +830,16 @@ def make_N2_ts_dataset():
 			ds_new.to_netcdf(outfile)
 
 if __name__ == '__main__':
+	print(7)
 	enseble = ['0101', '0151', '0201', '0251', '0301', 'avg']
 	# dates = make_monthly_date_list(dt.datetime(1950, 1, 1),
 	# 							   dt.datetime(2015, 1, 1))
 	# mask = get_arctic_ocn_region_mask('Labrador Sea')
 
-	make_N2_ts_dataset()
+	# make_N2_ts_dataset()
+
+	# plot_climo_profile('control', 10)
+	ocean_hovmoller('control')
 
 	# plot_maxMLD_hist('historical0101',
 	# 				 dt.datetime(2012, 1, 1),
